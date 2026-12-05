@@ -50,13 +50,14 @@ class RunResult:
     raw: Any = None
 
 
+def kit_tools(store: NotesStore, extra_tools: Sequence[Any] = ()) -> list[Any]:
+    """The tools the kit server exposes: the three built-in ones plus your own ``@tool`` functions."""
+    return [calculate_tool, *create_notes_tools(store), *extra_tools]
+
+
 def create_kit_server(store: NotesStore, extra_tools: Sequence[Any] = ()) -> Any:
     """Build the in-process MCP server with the kit's tools plus any of your own ``@tool`` functions."""
-    return create_sdk_mcp_server(
-        name="agent-sdk-kit",
-        version="0.1.0",
-        tools=[calculate_tool, *create_notes_tools(store), *extra_tools],
-    )
+    return create_sdk_mcp_server(name="agent-sdk-kit", version="0.1.0", tools=kit_tools(store, extra_tools))
 
 
 def create_audit_hook(logger: Logger, sink: list[ToolCallRecord]) -> Callable[..., Any]:
@@ -99,6 +100,8 @@ def build_options(
         # Remove every built-in tool (Bash, Read, Write, ...). Claude only gets our MCP tools.
         tools=[],
         mcp_servers={SERVER_KEY: server},
+        # Ignore MCP servers configured on the host (.mcp.json, user config, plugins).
+        strict_mcp_config=True,
         # Pre-approve our tools; anything else is denied instead of waiting for a prompt.
         allowed_tools=[f"mcp__{SERVER_KEY}__*"],
         permission_mode="dontAsk",

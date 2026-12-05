@@ -43,8 +43,14 @@ def _tokenize(text: str) -> list[_Tok]:
             j = i
             while j < n and (text[j].isdigit() or text[j] in "._"):
                 j += 1
+            if j < n and text[j] in "eE":  # exponent part, e.g. 1.5e+30: the format our own results use
+                k = j + 2 if j + 1 < n and text[j + 1] in "+-" else j + 1
+                if k < n and text[k].isdigit():
+                    while k < n and text[k].isdigit():
+                        k += 1
+                    j = k
             raw = text[i:j].replace("_", "")
-            if raw == "." or raw.count(".") > 1:
+            if raw == "." or raw.split("e")[0].split("E")[0].count(".") > 1:
                 raise CalculatorError(f'Invalid number "{raw}" at position {i}')
             try:
                 value = float(raw)
@@ -104,12 +110,12 @@ class _Parser:
                 return left
 
     def _multiplicative(self) -> float:
-        left = self._power()
+        left = self._unary()
         while True:
             tok = self._peek()
             if tok is not None and tok.kind == "op" and tok.value in ("*", "/", "%"):
                 self.pos += 1
-                right = self._power()
+                right = self._unary()
                 if tok.value in ("/", "%") and right == 0:
                     raise CalculatorError("Division by zero")
                 if tok.value == "*":
@@ -121,18 +127,6 @@ class _Parser:
             else:
                 return left
 
-    def _power(self) -> float:
-        base = self._unary()
-        tok = self._peek()
-        if tok is not None and tok.kind == "op" and tok.value == "^":
-            self.pos += 1
-            exponent = self._power()  # right-associative
-            try:
-                return float(base**exponent)
-            except OverflowError as exc:
-                raise CalculatorError("Result is not a finite number") from exc
-        return base
-
     def _unary(self) -> float:
         tok = self._peek()
         if tok is not None and tok.kind == "op" and tok.value == "-":
@@ -141,7 +135,24 @@ class _Parser:
         if tok is not None and tok.kind == "op" and tok.value == "+":
             self.pos += 1
             return self._unary()
-        return self._primary()
+        return self._power()
+
+    def _power(self) -> float:
+        base = self._primary()
+        tok = self._peek()
+        if tok is not None and tok.kind == "op" and tok.value == "^":
+            self.pos += 1
+            exponent = self._unary()  # right-associative; binds tighter than unary minus on the left
+            try:
+                result = base**exponent
+            except OverflowError as exc:
+                raise CalculatorError("Result is not a finite number") from exc
+            except ZeroDivisionError as exc:
+                raise CalculatorError("Division by zero") from exc
+            if isinstance(result, complex):
+                raise CalculatorError("Result is not a real number")
+            return float(result)
+        return base
 
     def _primary(self) -> float:
         tok = self._next()
@@ -162,14 +173,19 @@ def evaluate(expression: str) -> float:
     """Evaluate an arithmetic expression. Raises CalculatorError on bad input."""
     if len(expression) > MAX_EXPRESSION_CHARS:
         raise CalculatorError(f"Expression too long (max {MAX_EXPRESSION_CHARS} chars)")
-    result = _Parser(_tokenize(expression)).parse()
+    try:
+        result = _Parser(_tokenize(expression)).parse()
+    except RecursionError as exc:
+        raise CalculatorError("Expression is nested too deeply") from exc
     if not math.isfinite(result):
         raise CalculatorError("Result is not a finite number")
     return result
 
 
 def _format(value: float) -> str:
-    return str(int(value)) if value.is_integer() and abs(value) < 1e15 else repr(value)
+    if value.is_integer() and abs(value) < 1e15:
+        return str(int(value))  # integers stay exact
+    return repr(float(f"{value:.15g}"))  # 15 significant digits: 108.10000000000001 -> 108.1
 
 
 async def calculate_handler(args: dict[str, Any]) -> dict[str, Any]:
@@ -184,7 +200,7 @@ async def calculate_handler(args: dict[str, Any]) -> dict[str, Any]:
 
 calculate_tool = tool(
     "calculate",
-    "Evaluate an arithmetic expression exactly. Supports + - * / % ^ and parentheses. "
+    "Evaluate an arithmetic expression (double precision). Supports + - * / % ^ and parentheses. "
     "Use this instead of doing arithmetic in your head.",
     {
         "type": "object",

@@ -80,7 +80,7 @@ class NotesStore:
             for n in notes
             if not q or q in n.title.lower() or q in n.body.lower() or any(q in t for t in n.tags)
         ]
-        return list(reversed(hits[-limit:]))  # newest first
+        return list(reversed(hits[-limit:])) if limit > 0 else []  # newest first
 
 
 def create_notes_tools(store: NotesStore) -> list[Any]:
@@ -130,9 +130,9 @@ def create_notes_tools(store: NotesStore) -> list[Any]:
             },
             "required": ["title", "body"],
         },
-        # Appending is a write, so destructiveHint is true. Not idempotent: calling twice saves twice.
+        # Appending only adds data, so destructiveHint is false. Not idempotent: calling twice saves twice.
         annotations=ToolAnnotations(
-            readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
         ),
     )(save_note)
 

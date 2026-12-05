@@ -57,7 +57,11 @@ def load_dotenv(file: str | Path = ".env", target: MutableMapping[str, str] | No
     if not path.exists():
         return []
     set_keys: list[str] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # utf-8-sig also accepts a BOM (Windows editors)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Cannot read {path}: {exc}. Save the file as UTF-8.") from exc
+    for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -65,11 +69,12 @@ def load_dotenv(file: str | Path = ".env", target: MutableMapping[str, str] | No
         if not m:
             continue
         key, value = m.group(1), m.group(2).strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        elif " #" in value:
-            value = value.split(" #", 1)[0].strip()
-        if key not in env:
+        quoted = re.match(r"^(['\"])(.*?)\1\s*(?:#.*)?$", value)
+        if quoted:
+            value = quoted.group(2)
+        else:
+            value = re.split(r"\s#", value, maxsplit=1)[0].strip()
+        if not (env.get(key) or "").strip():  # blank counts as unset, as in load_config()
             env[key] = value
             set_keys.append(key)
     return set_keys
@@ -118,7 +123,7 @@ def load_config(env: Mapping[str, str] | None = None) -> AgentConfig:
     max_turns = _int(source, "AGENT_MAX_TURNS", 12, 1, 200, problems)
     max_budget = _float(source, "AGENT_MAX_BUDGET_USD", 0.5, 0.0, 100.0, problems)
     notes_dir = (source.get("NOTES_DIR") or "").strip() or "./data/notes"
-    raw_level = (source.get("LOG_LEVEL") or "").strip() or "info"
+    raw_level = (source.get("LOG_LEVEL") or "").strip().lower() or "info"
     if raw_level not in _LOG_LEVELS:
         problems.append(f"LOG_LEVEL: must be one of {', '.join(_LOG_LEVELS)}, got {raw_level!r}")
         raw_level = "info"

@@ -19,6 +19,7 @@ from .logger import create_logger
 from .report import explain_failure, format_summary
 
 USAGE = f"""Usage: agent-kit "<prompt>"
+       agent-kit -- "<prompt that starts with a dash>"
 
 Runs one prompt through the agent. Answer on stdout; JSON log lines and the
 run report on stderr. Exit codes: 0 ok, 1 run failed, 2 usage or config error.
@@ -29,7 +30,8 @@ Only running a prompt needs the API key. ruff, mypy and pytest work without one.
 
 
 def _echo(text: str) -> None:
-    sys.stdout.write(text)
+    # One text block per line, so blocks from different turns do not run together.
+    sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
 
 async def _run(prompt: str) -> int:
@@ -47,7 +49,6 @@ async def _run(prompt: str) -> int:
     except Exception as exc:  # noqa: BLE001
         logger.error("run failed", error=str(exc))
         return 1
-    sys.stdout.write("\n")
     sys.stderr.write("\n" + format_summary(result.summary) + "\n")
     why = explain_failure(result.summary)
     if why:
@@ -60,12 +61,15 @@ def main(argv: list[str] | None = None) -> int:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure:
             reconfigure(errors="replace")
-    args = sys.argv[1:] if argv is None else argv
+    args = list(sys.argv[1:] if argv is None else argv)
+    literal = bool(args) and args[0] == "--"  # agent-kit -- "-5 + 3": everything after -- is the prompt
+    if literal:
+        args = args[1:]
     prompt = " ".join(args).strip()
-    if not prompt or prompt in ("-h", "--help"):
+    if not prompt or (not literal and prompt in ("-h", "--help")):
         sys.stderr.write(USAGE + "\n")
         return 0 if prompt else 2
-    if args and args[0].startswith("-"):
+    if not literal and args[0].startswith("-"):
         sys.stderr.write(f"Unknown option {args[0]!r}. Pass the prompt as the only argument.\n{USAGE}\n")
         return 2
     return asyncio.run(_run(prompt))

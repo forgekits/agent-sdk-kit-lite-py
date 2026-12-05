@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_kit_lite.agent import create_kit_server, run_agent
+from agent_kit_lite.agent import create_kit_server, kit_tools, run_agent
 from agent_kit_lite.config import ConfigError, load_config
 from agent_kit_lite.logger import silent_logger
 from agent_kit_lite.report import explain_failure, format_summary, summarize_result
@@ -27,6 +27,7 @@ def test_extra_tools_are_served(tmp_path: Path) -> None:
     server = create_kit_server(NotesStore(tmp_path), [ping])
     assert server["type"] == "sdk"
     assert server["name"] == "agent-sdk-kit"
+    assert [t.name for t in kit_tools(NotesStore(tmp_path), [ping])][-1] == "ping"
 
 
 def test_sdk_error_result_is_a_failure() -> None:

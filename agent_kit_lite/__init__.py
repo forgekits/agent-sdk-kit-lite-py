@@ -6,12 +6,14 @@ from .agent import (
     RunResult,
     ToolCallRecord,
     build_options,
+    create_audit_hook,
     create_kit_server,
+    kit_tools,
     run_agent,
 )
 from .config import CONFIG_HELP, AgentConfig, ConfigError, load_config, load_dotenv, require_api_key
 from .logger import Logger, create_logger, silent_logger
-from .report import RunSummary, explain_failure, format_summary, status_label, summarize_result
+from .report import ModelCost, RunSummary, explain_failure, format_summary, status_label, summarize_result
 from .tools.calculator import CalculatorError, calculate_tool, evaluate
 from .tools.notes import MAX_BODY_CHARS, Note, NotesStore, create_notes_tools
 
@@ -24,6 +26,7 @@ __all__ = [
     "CalculatorError",
     "ConfigError",
     "Logger",
+    "ModelCost",
     "Note",
     "NotesStore",
     "RunResult",
@@ -31,12 +34,14 @@ __all__ = [
     "ToolCallRecord",
     "build_options",
     "calculate_tool",
+    "create_audit_hook",
     "create_kit_server",
     "create_logger",
     "create_notes_tools",
     "evaluate",
     "explain_failure",
     "format_summary",
+    "kit_tools",
     "load_config",
     "load_dotenv",
     "require_api_key",

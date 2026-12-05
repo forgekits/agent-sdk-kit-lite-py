@@ -2,7 +2,7 @@
 
 A small, tested starting point for building agents on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) in Python. It is what you would write in the first two days anyway: validated config, in-process tools, a locked-down `query()` wrapper, an audit hook, a cost report, a CLI and CI. MIT licensed. A [TypeScript edition](https://github.com/forgekits/agent-sdk-kit-lite) with the same layout exists.
 
-It is not a framework. Under 1 000 lines of documented Python you can read in one sitting and delete what you do not need.
+It is not a framework. About 1,000 lines of documented Python you can read in one sitting and delete what you do not need.
 
 ## What is in the box
 
@@ -14,7 +14,7 @@ It is not a framework. Under 1 000 lines of documented Python you can read in on
 | Report | `agent_kit_lite/report.py` | Flat `RunSummary` with cost, tokens, per-model usage and a one-line explanation of failures |
 | CLI | `agent_kit_lite/cli.py` | `agent-kit "<prompt>"`, answer on stdout, report on stderr |
 | Tests | `tests/` | Unit tests that never call the API; one opt-in integration test |
-| CI | `.github/workflows/ci.yml` | Linux and Windows, Python 3.10 and 3.13 |
+| CI | `.github/workflows/ci.yml` | Linux and Windows, Python 3.10, 3.13, 3.14 and 3.15 |
 
 ## Quick start
 
@@ -25,12 +25,12 @@ git clone https://github.com/forgekits/agent-sdk-kit-lite-py my-agent && cd my-a
 python -m venv .venv
 source .venv/bin/activate            # macOS / Linux
 # source .venv/Scripts/activate      # Windows, Git Bash
-# .venv\Scripts\Activate.ps1         # Windows, PowerShell
+# .venv\Scripts\Activate.ps1         # Windows, PowerShell (5.1 has no &&: run the commands one per line)
 pip install -e ".[dev]"
 ruff check . && ruff format --check . && mypy && pytest -q    # no API key needed
 ```
 
-Only running a prompt needs the key. Put it in a `.env` file in the directory you run from (the CLI reads it; blank lines mean "default"), or export it:
+Only running a prompt needs the key. Put it in a `.env` file in the directory you run from (the CLI reads it; a variable left blank means "use the default"), or export it:
 
 ```bash
 cp .env.example .env     # then edit: ANTHROPIC_API_KEY=sk-ant-...
@@ -40,7 +40,7 @@ agent-kit "What is (1200 * 1.081) / 12? Then remember that my rent is 1200."
 python -m agent_kit_lite.cli "..."   # same thing without the console script
 ```
 
-You get the answer on stdout. On stderr come JSON log lines (one per tool call; set `LOG_LEVEL=warn` to silence them) and then a report like this:
+You get the answer on stdout. On stderr come JSON log lines (run start, one per tool call, run end; set `LOG_LEVEL=warn` to silence them) and then a report like this:
 
 ```
 status      ok (success)
@@ -94,9 +94,10 @@ asyncio.run(main())
 
 ### Add your own tools
 
-Pass `@tool` functions in `extra_tools`; they are served next to the three built-in tools and covered by the same allow rule and audit hook:
+Pass `@tool` functions in `extra_tools`; they are served next to the kit's three tools and covered by the same allow rule and audit hook:
 
 ```python
+import asyncio
 import json
 from typing import Any
 
@@ -104,7 +105,7 @@ from claude_agent_sdk import ToolAnnotations, tool
 
 from agent_kit_lite import load_config, run_agent
 
-db = ...  # your database client
+db: Any = ...  # your database client
 
 
 @tool(
@@ -122,10 +123,15 @@ async def lookup_order(args: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": json.dumps(order)}]}
 
 
-result = await run_agent("Look up order A1B2C3.", load_config(), extra_tools=[lookup_order])
+async def main() -> None:
+    result = await run_agent("Look up order A1B2C3.", load_config(), extra_tools=[lookup_order])
+    print(result.summary.text)
+
+
+asyncio.run(main())
 ```
 
-To build a server with only your tools, use `create_sdk_mcp_server()` from the SDK and copy `build_options()` from `agent_kit_lite/agent.py`; keep the `mcp_servers` key `kit` so the allow pattern and the hook matcher still apply.
+To build a server with only your tools, use `create_sdk_mcp_server()` from the SDK and pass the server to `build_options(config, server, hooks)` from `agent_kit_lite`; it registers the server under the key `kit`, which the allow pattern and the hook matcher rely on.
 
 ## Configuration
 
@@ -138,9 +144,9 @@ To build a server with only your tools, use `create_sdk_mcp_server()` from the S
 | `NOTES_DIR` | `./data/notes` | | Where `notes.jsonl` is written, relative to the current working directory; `data/` is git-ignored |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` | JSON lines on stderr |
 
-Blank values count as unset. `.env` is read by the CLI and by `load_dotenv()`; existing environment variables win over the file. On Windows, set `PYTHONUTF8=1` if non-ASCII characters in SDK messages show up garbled.
+Blank values count as unset. `.env` is read by the CLI and by `load_dotenv()`; existing environment variables win over the file. On Windows, set `PYTHONUTF8=1` when you redirect or pipe the output: otherwise Python encodes stdout as cp1252, the CLI prints `?` for characters outside it, and a plain `print()` in your own code raises `UnicodeEncodeError`. A `.env` file must be UTF-8; PowerShell 5.1 writes UTF-16 with `>`, which the kit rejects with a clear message.
 
-The notes store is one JSON object per line in `NOTES_DIR/notes.jsonl`, append-only, newest first on search. Bodies are capped at 20 000 characters and 10 tags.
+The notes store is one JSON object per line in `NOTES_DIR/notes.jsonl`, append-only, newest first on search. A note body is capped at 20 000 characters; the tool schema also limits titles to 200 characters and tags to 10 per note (40 characters each).
 
 ## How the run is locked down
 
@@ -149,11 +155,17 @@ The notes store is one JSON object per line in `NOTES_DIR/notes.jsonl`, append-o
 - `tools=[]` removes every built-in tool. Claude can only call the MCP tools you register.
 - `allowed_tools=["mcp__kit__*"]` pre-approves them; `permission_mode="dontAsk"` denies anything else instead of waiting for a human.
 - `setting_sources=[]` ignores `~/.claude` and `.claude` on the host, so a developer's local hooks or CLAUDE.md never leak into production.
+- `strict_mcp_config=True` ignores MCP servers configured on the host (`.mcp.json`, user config, plugins).
 - `max_turns` and `max_budget_usd` end the run with a typed result you can branch on.
 - A `PreToolUse` hook records every tool call. To block a call, return a deny decision from a hook of the same shape:
 
 ```python
-async def no_long_expressions(input_data, tool_use_id, context):
+from typing import Any
+
+
+async def no_long_expressions(
+    input_data: dict[str, Any], tool_use_id: str | None, context: Any
+) -> dict[str, Any]:
     if (
         input_data.get("tool_name") == "mcp__kit__calculate"
         and len(input_data["tool_input"].get("expression", "")) > 100
@@ -168,7 +180,8 @@ async def no_long_expressions(input_data, tool_use_id, context):
     return {}
 
 
-# register it next to the audit hook in build_options(): HookMatcher(matcher="^mcp__kit__", hooks=[audit, no_long_expressions])
+# register it next to the audit hook: in run_agent() (agent_kit_lite/agent.py) pass
+# [create_audit_hook(log, tool_calls), no_long_expressions] as the hooks argument of build_options()
 ```
 
 ## Testing
@@ -179,18 +192,21 @@ async def no_long_expressions(input_data, tool_use_id, context):
   RUN_INTEGRATION=1 ANTHROPIC_API_KEY=sk-ant-... pytest tests/test_agent_integration.py          # bash
   $env:RUN_INTEGRATION="1"; $env:ANTHROPIC_API_KEY="sk-ant-..."; pytest tests/test_agent_integration.py   # PowerShell
   ```
-- CI runs `ruff check`, `ruff format --check`, `mypy` and `pytest` on Linux and Windows with Python 3.10 and 3.13.
+- CI runs `ruff check`, `ruff format --check`, `mypy` and `pytest` on Linux and Windows with Python 3.10, 3.13, 3.14 and 3.15.
 
 ## Known limits
 
 - Per-run limits only. Daily, per-customer or per-tenant budgets, persistent circuit breakers across restarts, and alerts are not part of the Lite kit.
 - The notes store is a JSONL file: fine for a demo and single-process use, not for concurrent writers.
 - `cost_usd` is the SDK's local estimate from list prices, not your invoice.
+- The prompt reaches Claude Code as typed, so `@path` mentions and slash commands in it are interpreted. If the prompt contains text from end users, see `SECURITY.md`.
+- `search_notes` returns whole note bodies, up to 50 notes per call. Keep notes short or lower the limit if tool output size matters.
+- The kit sets `CLAUDE_AGENT_SDK_CLIENT_APP=agent-sdk-kit-lite`, which the SDK sends in its User-Agent. Change it in `build_options()` for your product.
 - The SDK moves fast. This kit requires `claude-agent-sdk>=0.2.185`; check its [changelog](https://github.com/anthropics/claude-agent-sdk-python/blob/main/CHANGELOG.md) when upgrading.
 
 ## Pro version
 
-A paid Pro kit with per-day and per-customer cost caps, a persistent circuit breaker, tool permission policies with audit log, conversation storage, an eval harness for CI, metrics and deployment recipes is in preparation (TypeScript first). It will be linked here when it is available.
+A paid Pro kit with per-day and per-customer cost caps, a persistent circuit breaker, tool permission policies with audit log, conversation storage, an eval harness for CI, metrics and deployment recipes is in preparation (TypeScript first). What it contains is described at [forgekits.github.io](https://forgekits.github.io/#pro); the purchase link will be added here when it is on sale.
 
 ## License
 

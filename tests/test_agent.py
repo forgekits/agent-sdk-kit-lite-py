@@ -6,6 +6,7 @@ from agent_kit_lite.agent import (
     build_options,
     create_audit_hook,
     create_kit_server,
+    kit_tools,
 )
 from agent_kit_lite.config import load_config
 from agent_kit_lite.logger import silent_logger
@@ -31,6 +32,7 @@ def test_build_options_locks_down(tmp_path: Path) -> None:
     assert list(options.mcp_servers.keys()) == [SERVER_KEY]
     assert options.hooks is not None
     assert options.hooks["PreToolUse"][0].matcher == f"^mcp__{SERVER_KEY}__"
+    assert options.strict_mcp_config is True
 
 
 def test_kit_server_exposes_three_tools(tmp_path: Path) -> None:
@@ -39,6 +41,7 @@ def test_kit_server_exposes_three_tools(tmp_path: Path) -> None:
     assert isinstance(server, dict)
     assert server.get("type") == "sdk"
     assert server.get("name") == "agent-sdk-kit"
+    assert [t.name for t in kit_tools(NotesStore(tmp_path))] == ["calculate", "save_note", "search_notes"]
 
 
 async def test_audit_hook_records_and_allows() -> None:
